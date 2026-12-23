@@ -44,6 +44,8 @@ jobs:
       - name: Build focal rootfs tarball
         env:
           deviceinfo_ubuntu_touch_release: focal
+          CROSS_COMPILE: aarch64-linux-android-
+          CROSS_COMPILE_ARM32: arm-linux-androideabi-
         run: ./build/build.sh
 
       - name: Rename focal tarballs and build 24.04-1.x tarball
