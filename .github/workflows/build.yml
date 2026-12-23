@@ -1,8 +1,11 @@
-name: Halium Kernel & Image Build
+name: Halium 13 Ubuntu Touch Build
 
 on:
   push:
     branches: [ main, master ]
+  # Optional weekly run, like the GitLab schedule:
+  # schedule:
+  #   - cron: "0 3 * * 1"
   workflow_dispatch:
     inputs:
       build_type:
@@ -12,29 +15,57 @@ on:
         type: choice
         options:
           - build-only
-          - flashable
           - devel-flashable
+
+env:
+  BUILD_TOOLS_REPO: https://gitlab.com/ubports/community-ports/halium-generic-adaptation-build-tools
+  BUILD_TOOLS_BRANCH: main
+  DEBIAN_FRONTEND: noninteractive
 
 jobs:
   build:
     runs-on: ubuntu-latest
     container:
-      image: ubuntu:20.04
+      image: ubuntu:22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install dependencies and build
+      - name: Install dependencies
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          apt-get install -y --no-install-recommends \
             android-tools-mkbootimg bc bison build-essential ca-certificates cpio \
-            curl flex git kmod libssl-dev libtinfo5 python2 sudo unzip wget xz-utils
-          ln -sf python2.7 /usr/bin/python
-          wget https://raw.githubusercontent.com/LineageOS/android_system_core/lineage-17.1/mkbootimg/mkbootimg.py -O /usr/bin/mkbootimg
-          chmod +x /usr/bin/mkbootimg
-          git clone https://gitlab.com/ubports/community-ports/halium-generic-adaptation-build-tools -b halium-11 build
-          ./build/build.sh
+            curl flex git kmod libssl-dev sudo unzip wget xz-utils
+
+      - name: Clone build tools
+        run: git clone "$BUILD_TOOLS_REPO" -b "$BUILD_TOOLS_BRANCH" build
+
+      - name: Build focal rootfs tarball
+        env:
+          deviceinfo_ubuntu_touch_release: focal
+        run: ./build/build.sh
+
+      - name: Rename focal tarballs and build 24.04-1.x tarball
+        run: |
+          DEVICE="$(source deviceinfo && echo "$deviceinfo_codename")"
+          REL_FOCAL=focal
+
+          mv out/device_${DEVICE}.tar.xz out/device_${DEVICE}_${REL_FOCAL}.tar.xz
+          mv out/device_${DEVICE}.tar.build out/device_${DEVICE}_${REL_FOCAL}.tar.build
+
+          # Drop the legacy usrmerge copies
+          rm -f out/device_${DEVICE}_usrmerge.tar.*
+
+          # Keep only kernel modules in the staged system tree
+          find workdir/tmp/system -not -path "*/lib/modules/*" -type f -delete
+          find workdir/tmp/system -empty -type d -delete
+
+          export deviceinfo_ubuntu_touch_release="24.04-1.x"
+          ./build/build-tarball-mainline.sh "${DEVICE}" out workdir/tmp usrmerge
+
+          mv out/device_${DEVICE}.tar.xz out/device_${DEVICE}_${deviceinfo_ubuntu_touch_release}.tar.xz
+          mv out/device_${DEVICE}.tar.build out/device_${DEVICE}_${deviceinfo_ubuntu_touch_release}.tar.build
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -42,46 +73,12 @@ jobs:
           name: build-out
           path: out/*
 
-  flashable:
-    needs: build
-    if: github.event.inputs.build_type == 'flashable'
-    runs-on: ubuntu-latest
-    container:
-      image: ubuntu:20.04
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: build-out
-          path: out
-
-      - name: Build flashable OTA images
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y git img2simg jq sudo wget xz-utils
-          git clone https://gitlab.com/ubports/community-ports/halium-generic-adaptation-build-tools -b halium-11 build
-          DEVICE="$(. ./deviceinfo && echo "$deviceinfo_codename")"
-          ./build/fetch-and-prepare-latest-ota.sh "16.04/arm64/android9/devel" "$DEVICE" ota
-          mkdir -p out
-          ./build/system-image-from-ota.sh ota/ubuntu_command out
-
-      - name: Upload flashable images
-        uses: actions/upload-artifact@v4
-        with:
-          name: flashable-images
-          path: |
-            out/boot.img
-            out/system.img
-
   devel-flashable:
     needs: build
-    if: github.event.inputs.build_type == 'devel-flashable'
+    if: github.event_name == 'push' || github.event.inputs.build_type == 'devel-flashable'
     runs-on: ubuntu-latest
     container:
-      image: ubuntu:20.04
+      image: ubuntu:22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -91,14 +88,19 @@ jobs:
         with:
           name: build-out
           path: out
+
+      - name: Link focal tarball for devel build
+        run: |
+          DEVICE="$(source deviceinfo && echo "$deviceinfo_codename")"
+          cp out/device_${DEVICE}_focal.tar.xz out/device_${DEVICE}.tar.xz
 
       - name: Build devel flashable images
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y git img2simg jq sudo wget xz-utils
-          git clone https://gitlab.com/ubports/community-ports/halium-generic-adaptation-build-tools -b halium-11 build
-          DEVICE="$(. ./deviceinfo && echo "$deviceinfo_codename")"
-          ./build/prepare-fake-ota.sh out/device_$DEVICE.tar.xz ota
+          apt-get install -y git android-sdk-libsparse-utils jq sudo wget xz-utils
+          git clone "$BUILD_TOOLS_REPO" -b "$BUILD_TOOLS_BRANCH" build
+          DEVICE="$(source deviceinfo && echo "$deviceinfo_codename")"
+          ./build/prepare-fake-ota.sh out/device_${DEVICE}.tar.xz ota
           mkdir -p out
           ./build/system-image-from-ota.sh ota/ubuntu_command out
           mv out/rootfs.img out/ubuntu.img
