@@ -24,4 +24,4 @@ deviceinfo_bootimg_os_patch_level="2024-12"
 deviceinfo_rootfs_image_sector_size="4096"
 deviceinfo_system_partition_size="3800M"
 deviceinfo_use_unified_recovery="true"
-deviceinfo_unified_recovery_ui_density="xxhdpi
+deviceinfo_unified_recovery_ui_density="xxhdpi"
